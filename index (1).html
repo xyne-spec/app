@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>What your name can become</title>
+<meta name="claude:search" content="A name or sentence combination calculator drawn as a rocket-shaped poster with flowing Sankey strands, like a neural network. Type letters or words, choose whether they can repeat, and browse every resulting combination.">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Serif:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;color-scheme:dark;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit}
+body{margin:0;background:#161616;color:#eeece8;font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+header,section,form,.bar{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:8px 12px;margin:0 auto;max-width:900px}
+h1{font:600 28px "IBM Plex Serif",serif;margin:8px 0 0;width:100%;text-align:center}
+input,select,button{font:inherit;padding:8px 14px;border-radius:999px;border:1px solid #3c3c40;background:#222224;color:#fff;max-width:100%}
+button{cursor:pointer}
+.go{background:#cdbcf5;color:#161616;border:0;font-weight:600}
+#how{width:100%;text-align:center;margin:0;overflow-wrap:anywhere;max-height:4.5em;overflow:auto}
+canvas{display:block;width:100%;height:72vh;touch-action:none;cursor:grab;border-block:1px solid #2c2c2e}
+ol{width:100%;columns:10em;margin:0;padding-left:4em}
+li{cursor:pointer;break-inside:avoid}
+[hidden]{display:none!important}
+#qr{width:min(280px,80vw);height:auto;border:0;background:#fff;cursor:auto}
+#card{display:block;width:min(360px,90vw);height:auto;border-radius:24px}
+#challengeBox{background:#211f27;border:1px solid #51465f;border-radius:18px;padding:14px 18px}
+#challengePrompt{width:100%;text-align:center;font-size:18px;font-weight:600;overflow-wrap:anywhere}
+#sound[aria-pressed="true"]{border-color:#cdbcf5;color:#e7dcff}
+</style>
+</head>
+<body>
+<header><h1>What your name can become</h1></header>
+<form id="f">
+<input id="n" aria-label="Name or sentence" placeholder="Name or sentence" autocomplete="off" value="XYNE">
+<select id="u" aria-label="Shuffle"><option value="l">Shuffle letters</option><option value="w">Shuffle words</option></select>
+<select id="r" aria-label="Repeats"><option value="1">Letters or words can repeat</option><option value="0">Use each one once</option></select>
+<button class="go">Launch</button><p id="how" aria-live="polite"></p>
+</form>
+<p class="bar" id="fun"></p>
+<div class="bar"><button id="in" aria-label="Zoom in">+</button><button id="out" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="names">Zoom to names</button><button id="luck">Surprise me</button><button id="sound" aria-pressed="false">Sound: Off</button><button id="only" aria-pressed="false">Show only picked</button><button id="clear">Clear picks</button></div>
+<div class="bar" id="challengeBox" hidden><strong id="challengeTitle">Friend challenge</strong><span id="challengePrompt"></span></div>
+<div class="bar"><button id="mk" class="go">Make share card</button><button id="qrb">Make QR code</button><button id="challengeQR" class="go">Challenge a friend</button><button id="png" hidden>Save 16K image</button><button id="svg" hidden>Save vector (sharp at 32K)</button></div>
+<div class="bar" id="cardbox" hidden><img id="card" alt="Ticket-style share card for your name"><p style="width:100%;text-align:center;margin:0">Press and hold, or right-click, the card to save it.</p><button id="flip">Show QR code</button><button id="savecard" hidden>Save card</button></div>
+<div class="bar" id="qrbox" hidden><canvas id="qr" role="img" aria-label="QR code that opens this weave"></canvas><p id="qrnote"></p></div>
+<canvas id="c" role="img" aria-label="Zoomable rocket of combinations. The same results are listed below."></canvas>
+<p class="bar" id="info">Pinch or scroll to zoom, drag to move. Tap a strand or name to pick it, tap more to compare.</p>
+<details id="allCombos">
+<summary style="cursor:pointer;text-align:center;padding:12px">Show all combinations</summary>
+<section>
+<label for="j">Tap a result to pick it. 200 at a time, starting from number:</label>
+<input id="j" inputmode="numeric" value="1"><button id="prev">Previous</button><button id="next">Next</button>
+<ol id="list"></ol>
+</section>
+</details>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const cols=['#f4a9b4','#e3b5ec','#adc4f7','#a8e0d3'],ends=['#f8dc9c','#bfe6a8','#9fdcea','#f7b5a8','#cdbcf5'];
+let seed=0,state=0,forceN=0;
+const R=()=>{state=state+0x6D2B79F5|0;let t=Math.imul(state^state>>>15,1|state);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296};
+const rnd=(a,b)=>a+R()*(b-a);
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=R()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+const cut=(t,m)=>t.length>m?t.slice(0,m-1)+'…':t;
+const ord=i=>i+((i%100>10&&i%100<14)?'th':['th','st','nd','rd'][i%10]||'th');
+let S=null,M=null,picks=new Map(),only=false;
+let challengeTarget=null,challengeFound=false,outgoingChallenge=null;
+let soundOn=false,audio=null;
+function read(){
+  const byWord=$('u').value==='w',v=$('n').value.trim();
+  let t=byWord?v.split(/\s+/).filter(Boolean):(window.Intl&&Intl.Segmenter?[...new Intl.Segmenter().segment(v)].map(x=>x.segment):Array.from(v)).filter(c=>/[\p{L}\p{N}]/u.test(c)).map(c=>c.toLocaleUpperCase());
+  const n=t.length;if(!n)return null;
+  const keys=[...new Set(t)].sort(),K=keys.length,count=keys.map(k=>t.filter(x=>x===k).length),rep=$('r').value==='1';
+  let total=1n;
+  if(rep)total=BigInt(K)**BigInt(n);
+  else{for(let i=2;i<=n;i++)total*=BigInt(i);for(const m of count)for(let i=2;i<=m;i++)total/=BigInt(i)}
+  return {t,n,keys,K,count,rep,total,byWord,sep:byWord?' ':''};
+}
+function unrank(r){
+  const {n,K,count,rep,total}=S,out=[];
+  if(rep){for(let i=0;i<n;i++){out.unshift(Number(r%BigInt(K)));r/=BigInt(K)}return out}
+  const c=[...count];let m=total;
+  for(let L=n;L>0;L--)for(let a=0;a<K;a++){
+    if(!c[a])continue;
+    const sub=m*BigInt(c[a])/BigInt(L);
+    if(r<sub){out.push(a);c[a]--;m=sub;break}
+    r-=sub;
+  }
+  return out;
+}
+const word=a=>a.map(i=>S.keys[i]).join(S.sep);
+const Y=i=>200+i*394;
+function curve(x,y1,e,y2,dx=0,ex=0){const h=y2-y1;return [x,y1,x+dx,y1+h*rnd(.15,.85),e+ex,y1+h*rnd(.15,.85),e,y2]}
+function build(){
+  const {n,keys,K,count,rep,total}=S,low=innerWidth<700||(navigator.hardwareConcurrency||4)<=4;
+  const cap=forceN||(low?600:1200),N=total<BigInt(cap)?Number(total):cap;
+  state=seed;
+  const rows=[[{x:650,w:300}]];
+  for(let d=1;d<=n;d++){
+    const w=Math.max(300+360*Math.pow(d/n,1.6),K*24),body=w*(K>1?.65:1),g=w-body,gaps=keys.map(()=>rnd(.3,1.7)),sum=gaps.slice(1).reduce((a,b)=>a+b,0)||1,row=[];
+    let x=800-w/2+rnd(-25,25);
+    shuffle([...keys.keys()]).forEach((a,j)=>{row[a]={x,w:body*(rep?1/K:count[a]/n)};x+=row[a].w+g*(gaps[j+1]||0)/sum});
+    rows.push(row);
+  }
+  const list=[];for(let s=0;s<N;s++)list.push(unrank(BigInt(s)*total/BigInt(N)));
+  const slot=shuffle([...list.keys()]);
+  M={rows,gap:1190/N};
+  const strands=list.map((w,s)=>route(w,205+(slot[s]+.5)/N*1190));
+  Object.assign(M,{strands,byId:new Map(strands.map(t=>[t.w.join(),t])),names:[...strands].sort((a,b)=>a.e-b.e)});
+  picks=new Map();
+}
+function route(w,e){
+  const n=S.n,parts=[];
+  let x=800+rnd(-150,150);
+  for(let d=0;d<n;d++){const o=M.rows[d+1][w[d]],nx=o.x+rnd(0,o.w);parts.push(curve(x,Y(d),nx,Y(d+1)));x=nx}
+  parts.push(curve(x,Y(n),e,Y(n+1),rnd(-80,80),rnd(-80,80)));
+  return {w,e,parts,col:ends[w[0]%5]};
+}
+function setSound(on){
+  if(!on){soundOn=false;$('sound').textContent='Sound: Off';$('sound').setAttribute('aria-pressed','false');return}
+  const Audio=window.AudioContext||window.webkitAudioContext;
+  if(!Audio){$('sound').textContent='Sound unavailable';$('sound').disabled=true;return}
+  try{
+    audio=audio||new Audio();soundOn=true;
+    if(audio.state==='suspended')audio.resume().catch(()=>{});
+    $('sound').textContent='Sound: On';$('sound').setAttribute('aria-pressed','true');
+  }catch(e){$('sound').textContent='Sound unavailable';$('sound').disabled=true}
+}
+function playTune(w){
+  if(!soundOn||!audio||!w.length)return;
+  const pentatonic=[0,2,4,7,9,12,14,16,19,21,24,26,28,31,33];
+  const midiFor=token=>{
+    const t=String(token),upper=t.toUpperCase();let index;
+    if(/^[A-Z]$/.test(upper))index=upper.charCodeAt(0)-65;
+    else{index=0;for(const ch of t)index=(index*31+ch.codePointAt(0))>>>0}
+    return 60+pentatonic[index%pentatonic.length];
+  };
+  const letters=w.flatMap(i=>Array.from(String(S.keys[i]))).slice(0,48);
+  const notes=letters.map(midiFor);
+  try{
+    const osc=audio.createOscillator(),gain=audio.createGain(),start=audio.currentTime+.025,step=.17;
+    osc.type='sine';osc.connect(gain);gain.connect(audio.destination);
+    gain.gain.setValueAtTime(.0001,start);
+    notes.forEach((m,i)=>{
+      const t=start+i*step;osc.frequency.setValueAtTime(440*Math.pow(2,(m-69)/12),t);
+      gain.gain.setValueAtTime(.0001,t);gain.gain.linearRampToValueAtTime(.11,t+.012);gain.gain.exponentialRampToValueAtTime(.0001,t+.145);
+    });
+    osc.start(start);osc.stop(start+notes.length*step+.02);
+  }catch(e){}
+}
+$('sound').onclick=()=>setSound(!soundOn);
+
+/* view and drawing: one redraw per change, a cheap snapshot while fingers move */
+const cv=$('c');let g=cv.getContext('2d'),target=null;
+let V={s:1,x:0,y:0},dpr=1,snap=null,snapV,timer,queued=false;
+function size(){dpr=Math.min(devicePixelRatio||1,1.5);cv.width=cv.clientWidth*dpr;cv.height=cv.clientHeight*dpr}
+function fit(){const W=cv.clientWidth,H=cv.clientHeight,h=Y(S.n+1)+300,s=Math.min(W/1300,H/Math.min(h,2400));V={s,x:W/2-800*s,y:45*s+6};ask()}
+function ask(){if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;draw()})}}
+const trace=q=>{g.moveTo(q[0],q[1]);g.bezierCurveTo(q[2],q[3],q[4],q[5],q[6],q[7])};
+const pathOf=w=>M.byId.get(w.join())||route(w,rnd(205,1395));
+function draw(){
+  if(!M)return;
+  const W=target?target.w:cv.clientWidth,H=target?target.h:cv.clientHeight,{s,x,y}=V;
+  g.setTransform(dpr,0,0,dpr,0,0);g.globalAlpha=1;g.fillStyle='#161616';g.fillRect(0,0,W,H);
+  if(snap){const k=s/snapV.s;g.drawImage(snap,x-snapV.x*k,y-snapV.y*k,W*k,H*k);return}
+  const x0=-x/s-100,x1=(W-x)/s+100,y0=-y/s,y1=(H-y)/s;
+  const seen=q=>q[7]>=y0&&q[1]<=y1&&Math.max(q[0],q[2],q[4],q[6])>=x0&&Math.min(q[0],q[2],q[4],q[6])<=x1;
+  g.setTransform(dpr*s,0,0,dpr*s,dpr*x,dpr*y);
+  g.fillStyle='#3a3a3d';g.beginPath();g.moveTo(637,184);g.quadraticCurveTo(645,140,757,-10);g.quadraticCurveTo(798,-42,840,-10);g.quadraticCurveTo(955,140,960,184);g.fill();
+  const dim=picks.size?.18:1;
+  if(!(only&&picks.size)){
+    g.globalAlpha=(M.strands.length>400?.4:.75)*dim;g.lineWidth=Math.max(.8,.6/s);
+    for(let d=0;d<=S.n;d++){
+      const last=d===S.n;
+      (last?ends:[cols[d%4]]).forEach(col=>{g.strokeStyle=col;g.beginPath();for(const t of M.strands)if((!last||t.col===col)&&seen(t.parts[d]))trace(t.parts[d]);g.stroke()});
+    }
+  }
+  g.globalAlpha=1;
+  for(const p of picks.values()){
+    g.beginPath();p.parts.forEach(trace);
+    g.strokeStyle='#161616';g.lineWidth=7/s;g.stroke();g.strokeStyle=p.col;g.lineWidth=3/s;g.stroke();
+  }
+  g.fillStyle='#fff';
+  M.rows.forEach((r,d)=>r.forEach(o=>g.fillRect(o.x,Y(d)-3,Math.max(o.w,1),6)));
+  g.setTransform(dpr,0,0,dpr,0,0);g.font='12px "IBM Plex Sans",sans-serif';
+  M.rows.forEach((r,d)=>{
+    const py=Y(d)*s+y;if(py<-20||py>H+20)return;
+    r.forEach((o,a)=>{if(o.w*s>9||s>.5)g.fillText(cut(d?S.keys[a]:S.t.join(S.sep),18),(o.x+o.w/2)*s+x-4,py+16)});
+    g.fillText(d?ord(d):'Input',Math.max(...r.map(o=>o.x+o.w))*s+x+10,py+4);
+  });
+  const up=(label,e,col)=>{g.save();g.translate(e*s+x+4,Y(S.n+1)*s+y+8);g.rotate(-Math.PI/2);g.textAlign='right';g.fillStyle=col;g.fillText(cut(label,28),0,0);g.restore()};
+  const step=Math.max(1,Math.ceil(13/(M.gap*s)));
+  if(!(only&&picks.size))for(let i=0;i<M.names.length;i+=step){const t=M.names[i],px=t.e*s+x;if(px>-10&&px<W+10)up(word(t.w),t.e,picks.size?'#777':'#ddd')}
+  for(const [label,p] of picks){
+    const px=p.e*s+x,py=Y(S.n+1)*s+y;
+    g.fillStyle=p.col;g.beginPath();g.arc(px,py,5,0,7);g.fill();up(label,p.e,p.col);
+  }
+}
+function updateChallenge(){
+  $('challengeBox').hidden=!challengeTarget;
+  $('allCombos').hidden=!!challengeTarget;
+  if(!challengeTarget)return;
+  $('challengePrompt').textContent=challengeFound
+    ? `Found it! “${challengeTarget}” is yours.`
+    : `Find “${challengeTarget}” in the weave. Use Zoom to names if needed, then tap its strand.`;
+}
+function pick(w,toggle=true){
+  const label=word(w);
+  let added=false;
+  if(picks.has(label)){if(toggle)picks.delete(label)}
+  else{picks.set(label,{...pathOf(w),col:['#fff','#f8dc9c','#9fdcea','#f4a9b4','#bfe6a8'][picks.size%5]});added=true}
+  if(added)playTune(w);
+  if(challengeTarget&&label===challengeTarget){challengeFound=true;updateChallenge()}
+  $('info').textContent=picks.size?'Picked: '+[...picks.keys()].join(', '):'Tap a strand or name to pick it.';
+  ask();
+}
+function xAt(q,y){
+  let a=0,b=1;const at=(t,i)=>{const u=1-t;return u*u*u*q[i]+3*u*u*t*q[i+2]+3*u*t*t*q[i+4]+t*t*t*q[i+6]};
+  for(let i=0;i<18;i++){const m=(a+b)/2;if(at(m,1)<y)a=m;else b=m}
+  return at(a,0);
+}
+function tap(px,py){
+  const x=(px-V.x)/V.s,y=(py-V.y)/V.s,d=Math.floor((y-Y(0))/394);
+  let best=null,dist=18/V.s;
+  if(d>=0)for(const t of M.strands){
+    const v=Math.abs((d>S.n?t.e:xAt(t.parts[d],y))-x);if(v<dist){dist=v;best=t.w}
+  }
+  if(best)pick(best);
+}
+function freeze(){
+  if(!snap){snap=document.createElement('canvas');snap.width=cv.width;snap.height=cv.height;snap.getContext('2d').drawImage(cv,0,0);snapV={...V}}
+  clearTimeout(timer);timer=setTimeout(()=>{snap=null;ask()},180);
+}
+function zoom(k,px=cv.clientWidth/2,py=cv.clientHeight/2){
+  freeze();const s=Math.min(30,Math.max(.05,V.s*k));k=s/V.s;
+  V={s,x:px-(px-V.x)*k,y:py-(py-V.y)*k};ask();
+}
+const P=new Map();let moved=0;
+const where=e=>{const r=cv.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]};
+cv.onpointerdown=e=>{if(!P.size)moved=0;else moved=99;P.set(e.pointerId,where(e));cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{
+  const old=P.get(e.pointerId);if(!old)return;
+  const p=where(e),other=[...P].find(a=>a[0]!==e.pointerId)?.[1];P.set(e.pointerId,p);
+  moved+=Math.hypot(p[0]-old[0],p[1]-old[1]);if(moved<8)return;
+  if(other){const a=Math.hypot(old[0]-other[0],old[1]-other[1]),b=Math.hypot(p[0]-other[0],p[1]-other[1]);if(a>0)zoom(b/a,(p[0]+other[0])/2,(p[1]+other[1])/2)}
+  else{freeze();V.x+=p[0]-old[0];V.y+=p[1]-old[1];ask()}
+};
+cv.onpointerup=e=>{if(P.size===1&&moved<8&&M)tap(...where(e));P.delete(e.pointerId)};
+cv.onpointercancel=e=>P.delete(e.pointerId);
+cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*.0015),...where(e))},{passive:false});
+function start(){
+  let v;try{v=BigInt($('j').value.replace(/\D/g,'')||1)}catch(e){v=1n}
+  return v<1n?1n:v>S.total?S.total:v;
+}
+function page(){
+  if(!S)return;
+  const from=start(),ol=$('list');$('j').value=from.toString();ol.innerHTML='';
+  if(from<BigInt(Number.MAX_SAFE_INTEGER))ol.start=Number(from);
+  for(let i=0n;i<200n&&from+i<=S.total;i++){
+    const w=unrank(from+i-1n),li=document.createElement('li');li.textContent=word(w);
+    li.onclick=()=>{pick(w);cv.scrollIntoView({block:'nearest'})};ol.append(li);
+  }
+}
+function go(){
+  S=read();M=null;snap=null;challengeFound=false;$('list').innerHTML='';
+  if(!S){challengeTarget=null;updateChallenge();$('how').textContent='Type a name or a sentence, then press Launch.';g.clearRect(0,0,cv.width,cv.height);return}
+  $('how').textContent=`${S.total.toLocaleString('en-IN')} combination${S.total>1n?'s':''}`;
+  $('fun').textContent=funFact();$('cardbox').hidden=true;$('j').value='1';if(!forceN)seed=crypto.getRandomValues(new Uint32Array(1))[0];build();forceN=0;
+  if(challengeTarget&&!M.strands.some(t=>word(t.w)===challengeTarget))challengeTarget=null;
+  updateChallenge();size();fit();page();
+}
+$('f').onsubmit=e=>{e.preventDefault();$('qrbox').hidden=true;challengeTarget=null;outgoingChallenge=null;go()};
+$('u').onchange=$('r').onchange=()=>{challengeTarget=null;outgoingChallenge=null;go()};
+$('in').onclick=()=>zoom(1.6);$('out').onclick=()=>zoom(1/1.6);$('fit').onclick=()=>S&&fit();
+$('names').onclick=()=>{if(!M)return;const s=Math.min(30,Math.max(1,15/M.gap));V={s,x:cv.clientWidth/2-800*s,y:cv.clientHeight*.4-Y(S.n+1)*s};snap=null;ask()};
+$('clear').onclick=()=>{picks.clear();$('info').textContent='Tap a strand or name to pick it.';ask()};
+$('only').onclick=()=>{only=!only;$('only').setAttribute('aria-pressed',only);$('only').textContent=only?'Show all strands':'Show only picked';ask()};
+$('luck').onclick=()=>{
+  if(!M)return;
+  pick(M.strands[R()*M.strands.length|0].w,false);
+};
+$('next').onclick=()=>{if(S){$('j').value=(start()+200n<=S.total?start()+200n:start()).toString();page()}};
+$('prev').onclick=()=>{if(S){$('j').value=(start()>200n?start()-200n:1n).toString();page()}};
+$('j').onchange=page;
+let wide=innerWidth;addEventListener('resize',()=>{if(M&&innerWidth!==wide){wide=innerWidth;size();fit()}});
+const BASE=window.claude?'https://claude.ai/artifact/Cw5YJgYLtcLXm2K1kFEZ6R':location.origin+location.pathname;
+const hex=t=>[...new TextEncoder().encode(t)].map(b=>b.toString(16).padStart(2,'0')).join('');
+function fromHash(){
+  const m=location.hash.match(/^#w-(\d+)-(\d+)-([lw])-([01])-([0-9a-f]+)(?:-c([0-9a-f]+))?$/);if(!m)return false;
+  seed=+m[1];forceN=Math.min(+m[2],1200);$('u').value=m[3];$('r').value=m[4];
+  $('n').value=new TextDecoder().decode(new Uint8Array(m[5].match(/../g).map(h=>parseInt(h,16))));
+  challengeTarget=m[6]?new TextDecoder().decode(new Uint8Array(m[6].match(/../g).map(h=>parseInt(h,16)))):null;
+  outgoingChallenge=null;return true;
+}
+function chooseChallenge(){
+  if(!M||M.strands.length<2)return null;
+  outgoingChallenge=word(M.strands[R()*M.strands.length|0].w);
+  return outgoingChallenge;
+}
+function drawQRLink(link,note){
+  $('qrbox').hidden=false;
+  try{
+    const q=qrcode(0,'M');q.addData(link);q.make();
+    const n=q.getModuleCount(),c=$('qr'),k=8;c.width=c.height=(n+8)*k;
+    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.fillStyle='#161616';
+    for(let r=0;r<n;r++)for(let i=0;i<n;i++)if(q.isDark(r,i))x.fillRect((i+4)*k,(r+4)*k,k,k);
+    $('qrnote').textContent=note;
+  }catch(e){$('qrnote').textContent='Could not make a QR code. Try a shorter input.'}
+}
+function makeQR(){
+  if(!M)return;
+  drawQRLink(shareLink(), 'Scan to open this weave and pinch to zoom. '+(window.claude?'For other people, first use Share on this page.':''));
+}
+function makeChallengeQR(){
+  if(!M)return;
+  const target=chooseChallenge();
+  if(!target){$('qrbox').hidden=false;$('qrnote').textContent='A friend challenge needs at least two combinations. Try a longer name or allow letters to repeat.';return}
+  drawQRLink(shareLink(target),`Scan to open the weave and find “${target}”. Your friend must tap its strand or name. `+(window.claude?'For other people, first use Share on this page.':''));
+}
+const world=()=>({x:150,w:1430,h:Y(S.n+1)+300});
+let dl=null;
+async function save(filename,data){
+  try{await dl.save({filename,data});$('info').textContent='Saved '+filename}
+  catch(e){$('info').textContent='The file was not saved. On a phone, try the vector option.'}
+}
+async function savePNG(){
+  if(!M)return;
+  $('info').textContent='Drawing the big image…';await new Promise(r=>setTimeout(r,50));
+  const b=world();
+  for(const long of [16384,8192,4096]){
+    const k=long/Math.max(b.w,b.h),c=document.createElement('canvas');c.width=Math.round(b.w*k);c.height=Math.round(b.h*k);
+    const ctx=c.getContext('2d');if(!ctx)continue;
+    const old=[g,dpr,V,snap],s=Math.max(1,13/M.gap);
+    g=ctx;dpr=k/s;V={s,x:-b.x*s,y:60*s};snap=null;target={w:b.w*s,h:b.h*s};
+    try{draw()}finally{[g,dpr,V,snap]=old;target=null}
+    if(!ctx.getImageData(0,0,1,1).data[3])continue;
+    const blob=await new Promise(r=>c.toBlob(r,'image/png'));c.width=c.height=1;
+    if(blob)return save(`name-weave-${Math.round(long/1024)}k.png`,blob);
+  }
+  $('info').textContent='This device could not draw a big image. Use the vector option.';
+}
+function saveSVG(){
+  if(!M)return;
+  const b=world(),k=32768/b.h,esc=t=>t.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+  const d=q=>`M${q[0].toFixed(1)} ${q[1]}C${q.slice(2).map(v=>v.toFixed(1)).join(' ')}`;
+  let o=`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(b.w*k)}" height="32768" viewBox="${b.x} -60 ${b.w} ${b.h}" font-family="sans-serif" font-size="${Math.min(10,M.gap*.85).toFixed(2)}" fill="#fff"><rect x="${b.x}" y="-60" width="${b.w}" height="${b.h}" fill="#161616"/><path d="M637 184Q645 140 757-10Q798-42 840-10Q955 140 960 184Z" fill="#3a3a3d"/>`;
+  for(const t of M.strands)t.parts.forEach((q,i)=>o+=`<path d="${d(q)}" fill="none" stroke="${i===S.n?t.col:cols[i%4]}" stroke-width=".5" opacity=".7"/>`);
+  for(const p of picks.values())o+=`<path d="${p.parts.map(d).join('')}" fill="none" stroke="${p.col}" stroke-width="2"/>`;
+  M.rows.forEach((r,i)=>r.forEach((n,a)=>o+=`<rect x="${n.x}" y="${Y(i)-2}" width="${n.w}" height="4"/><text x="${n.x}" y="${Y(i)+18}" font-size="14">${esc(i?S.keys[a]:S.t.join(S.sep))}</text>`));
+  for(const t of M.strands)o+=`<text transform="translate(${(t.e+2).toFixed(1)} ${Y(S.n+1)+6}) rotate(-90)" text-anchor="end">${esc(word(t.w))}</text>`;
+  save('name-weave-vector.svg',o+'</svg>');
+}
+function funFact(){
+  const t=S.total,say='Saying one every second would take ';
+  if(t<60n)return say+`${t} second${t>1n?'s':''}.`;
+  for(const [limit,size,unit] of [[3600n,60n,'minute'],[86400n,3600n,'hour'],[31536000n,86400n,'day']])
+    if(t<limit){const v=t/size;return say+`about ${v} ${unit}${v>1n?'s':''}.`}
+  const years=t/31536000n,ages=years/13800000000n;
+  return ages>0n?say+`${big(ages)} times the age of the universe.`:say+`about ${big(years)} year${years>1n?'s':''}.`;
+}
+const big=t=>{const x=t.toString();return x.length<13?t.toLocaleString('en-IN'):`${x[0]}.${x.slice(1,3)} × 10^${x.length-1}`};
+const shareLink=(challenge=null)=>`${BASE}#w-${seed}-${M.strands.length}-${$('u').value}-${$('r').value}-${hex(S.t.join(S.sep))}${challenge?`-c${hex(challenge)}`:''}`;
+let showQR=false,cardCanvas=null;
+function drawCard(){
+  const c=cardCanvas=document.createElement('canvas');c.width=1080;c.height=1760;
+  const x=c.getContext('2d');
+  const grad=(x0,y0,x1,y1,...stops)=>{const g=x.createLinearGradient(x0,y0,x1,y1);stops.forEach((col,i)=>g.addColorStop(i/(stops.length-1),col));return g};
+  const box=(l,t,w,h,r)=>{x.beginPath();x.moveTo(l+r,t);x.arcTo(l+w,t,l+w,t+h,r);x.arcTo(l+w,t+h,l,t+h,r);x.arcTo(l,t+h,l,t,r);x.arcTo(l,t,l+w,t,r);x.closePath()};
+  const say=(t,px,py,size,col,align='left',weight=400,max=800)=>{x.fillStyle=col;x.textAlign=align;x.font=`${weight} ${size}px "IBM Plex Sans",sans-serif`;x.fillText(t,px,py,max)};
+  const bg=grad(0,0,0,1760,'#0a3fc4','#3565d8','#83a6ea');
+  x.fillStyle=bg;x.fillRect(0,0,1080,1760);
+  say('Ticket',540,112,56,'#fff','center',600);
+  x.fillStyle='#fff';box(90,170,900,1500,80);x.fill();
+  x.save();box(108,188,864,500,66);x.clip();x.fillStyle='#0b55c9';x.fillRect(108,188,864,500);
+  [[135,120,120,410,'#c8102e','#ff2d55','#4a6bff'],[270,160,140,380,'#ff5fd2','#7fa8f0','#ff6f91'],[425,100,240,390,'#2448d8','#3f7bf0','#ff5fa8'],[680,170,120,400,'#2f6fe0','#2fae7a','#ff7a7a'],[815,190,135,450,'#2b59d8','#ffb02e','#ff5fd2'],
+   [280,555,110,110,'#2f6fe0','#d65fe0'],[405,560,270,115,'#4a6bff','#ff4f7b','#3f7bf0'],[690,575,100,100,'#ff5fa8','#2f6fe0']].forEach(([l,t,w,h,...col])=>{
+    const r=Math.min(w,h)/2;x.fillStyle=grad(l,t,l+w*.3,t+h,...col);box(l,t,w,h,r);x.fill();
+    x.fillStyle=grad(l,0,l+w,0,'rgba(0,0,40,.35)','rgba(255,255,255,.35)','rgba(0,0,40,.3)');box(l,t,w,h,r);x.fill();
+  });
+  x.restore();
+  say(S.t.join(S.sep),540,790,68,'#111','center',600);
+  const tear=y=>{x.setLineDash([14,14]);x.strokeStyle='#3565d8';x.lineWidth=4;x.beginPath();x.moveTo(160,y);x.lineTo(920,y);x.stroke();x.setLineDash([]);x.fillStyle=bg;for(const px of [90,990]){x.beginPath();x.arc(px,y,34,0,7);x.fill()}};
+  tear(850);
+  const now=new Date(),field=(label,value,px,py,al)=>{say(label,px,py,34,'#999',al);say(value,px,py+52,42,'#111',al,600,380)};
+  field('Date',now.toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}),160,930,'left');
+  field('Time',now.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}),920,930,'right');
+  field('Combinations',big(S.total),160,1060,'left');
+  field(S.byWord?'Words':'Letters',String(S.n),920,1060,'right');
+  say(funFact(),540,1190,32,'#555','center',400,780);
+  tear(1240);
+  if(showQR){
+    const q=qrcode(0,'M');q.addData(shareLink());q.make();
+    const n=q.getModuleCount(),k=Math.floor(360/n)||1,l=540-n*k/2;
+    x.fillStyle='#111';for(let r=0;r<n;r++)for(let i=0;i<n;i++)if(q.isDark(r,i))x.fillRect(l+i*k,1280+r*k,k,k);
+  }else{
+    say(`${seed.toString(16)}…${hex(S.t.join('')).slice(-6)}`,540,1330,34,'#999','center');
+    let v=seed||1,px=170;x.fillStyle='#111';
+    while(px<900){v=(v*48271)%2147483647;const w=4+v%3*5;x.fillRect(px,1370,w,220);px+=w+6+(v>>4)%2*6}
+  }
+  $('card').src=c.toDataURL('image/png');
+}
+function makeCard(){
+  if(!M)return;
+  try{drawCard();$('cardbox').hidden=false;$('cardbox').scrollIntoView({behavior:'smooth',block:'nearest'})}
+  catch(e){$('info').textContent='Could not make the card. Try a shorter input.'}
+}
+$('mk').onclick=()=>{showQR=false;$('flip').textContent='Show QR code';makeCard()};
+$('flip').onclick=()=>{showQR=!showQR;$('flip').textContent=showQR?'Show barcode':'Show QR code';makeCard()};
+$('savecard').onclick=()=>cardCanvas.toBlob(b=>b&&save('name-ticket.png',b),'image/png');
+$('qrb').onclick=makeQR;$('challengeQR').onclick=makeChallengeQR;$('png').onclick=savePNG;$('svg').onclick=saveSVG;
+(async()=>{try{
+  if(window.claude)dl=await window.claude.use('downloads');
+  else dl={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}};
+}catch(e){}if(dl)$('png').hidden=$('svg').hidden=$('savecard').hidden=false})();
+addEventListener('hashchange',()=>{if(fromHash())go()});
+fromHash();
+go();
+</script>
+</body>
+</html>
